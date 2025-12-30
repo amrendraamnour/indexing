@@ -4,6 +4,7 @@ import Header from './components/Header';
 import URLInput from './components/URLInput';
 import StatsCard from './components/StatsCard';
 import ConfigPanel from './components/ConfigPanel';
+import SearchStatusPage from './components/SearchStatusPage';
 import { IndexingRequest, IndexingStatus, NotificationType, GSCCredentials } from './types';
 import { submitToGSC } from './services/gscService';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
@@ -12,8 +13,10 @@ const App: React.FC = () => {
   const [requests, setRequests] = useState<IndexingRequest[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<IndexingRequest | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showConfig, setShowConfig] = useState(false);
   const [credentials, setCredentials] = useState<GSCCredentials | null>(null);
+  const [showStatusPage, setShowStatusPage] = useState(false);
 
   useEffect(() => {
     const saved = localStorage.getItem('gsc_credentials');
@@ -54,6 +57,28 @@ const App: React.FC = () => {
     setRequests(prev => [...newRequests, ...prev]);
   };
 
+  const toggleSelect = (id: string) => {
+    setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
+  const setRequestType = (id: string, type: NotificationType) => {
+    setRequests(prev => prev.map(r => r.id === id ? { ...r, type } : r));
+  };
+
+  const submitSelected = async () => {
+    if (!credentials) return;
+    const ids = [...selectedIds];
+    for (const id of ids) {
+      setRequests(prev => prev.map(r => r.id === id ? { ...r, status: IndexingStatus.PROCESSING } : r));
+      const req = requests.find(r => r.id === id);
+      if (!req) continue;
+      const res = await submitToGSC(req.url, req.type, credentials);
+      const newStatus = res.error ? IndexingStatus.FAILED : IndexingStatus.SUBMITTED;
+      setRequests(prev => prev.map(r => r.id === id ? { ...r, status: newStatus, lastResponse: res } : r));
+    }
+    setSelectedIds([]);
+  };
+
   const processIndexing = async (id: string) => {
     setRequests(prev => prev.map(r => r.id === id ? { ...r, status: IndexingStatus.PROCESSING } : r));
     const request = requests.find(r => r.id === id);
@@ -77,8 +102,8 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 pb-12">
-      <Header onOpenSettings={() => setShowConfig(true)} configStatus={configStatus} />
-      
+      <Header onOpenSettings={() => setShowConfig(true)} onOpenStatus={() => setShowStatusPage(true)} configStatus={configStatus} />
+
       {showConfig && (
         <ConfigPanel initialConfig={credentials} onSave={saveConfig} onClose={() => setShowConfig(false)} />
       )}
@@ -134,6 +159,9 @@ const App: React.FC = () => {
               <table className="w-full text-left">
                 <thead>
                   <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold tracking-wider">
+                    <th className="px-6 py-4 w-12">
+                      <input type="checkbox" onChange={(e) => { if (e.target.checked) setSelectedIds(requests.map(r => r.id)); else setSelectedIds([]); }} checked={selectedIds.length === requests.length && requests.length > 0} />
+                    </th>
                     <th className="px-6 py-4">URL</th>
                     <th className="px-6 py-4">Status</th>
                     <th className="px-6 py-4">API Code</th>
@@ -142,27 +170,52 @@ const App: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {requests.length === 0 ? (
-                    <tr><td colSpan={4} className="px-6 py-12 text-center text-slate-400 italic">No URLs in queue.</td></tr>
+                    <tr><td colSpan={5} className="px-6 py-12 text-center text-slate-400 italic">No URLs in queue.</td></tr>
                   ) : (
                     requests.map((request) => (
-                      <tr key={request.id} className={`hover:bg-slate-50 transition-colors cursor-pointer ${selectedRequest?.id === request.id ? 'bg-indigo-50/50' : ''}`} onClick={() => setSelectedRequest(request)}>
-                        <td className="px-6 py-4 max-w-xs truncate text-sm font-medium text-slate-700">{request.url}</td>
+                      <tr key={request.id} className={`hover:bg-slate-50 transition-colors ${selectedRequest?.id === request.id ? 'bg-indigo-50/50' : ''}`}>
+                        <td className="px-6 py-4">
+                          <input type="checkbox" checked={selectedIds.includes(request.id)} onChange={() => toggleSelect(request.id)} onClick={(e) => e.stopPropagation()} />
+                        </td>
+                        <td className="px-6 py-4 max-w-xs truncate text-sm font-medium text-slate-700" onClick={() => setSelectedRequest(request)}>
+                          {request.url}
+                          <div className="mt-2 text-xs text-slate-400">
+                            <label className="inline-flex items-center mr-3">
+                              <input type="checkbox" className="mr-1" checked={request.type === NotificationType.URL_UPDATED} onChange={() => setRequestType(request.id, NotificationType.URL_UPDATED)} /> Publish
+                            </label>
+                            <label className="inline-flex items-center">
+                              <input type="checkbox" className="mr-1" checked={request.type === NotificationType.URL_DELETED} onChange={() => setRequestType(request.id, NotificationType.URL_DELETED)} /> Delete
+                            </label>
+                          </div>
+                        </td>
                         <td className="px-6 py-4"><StatusBadge status={request.status} /></td>
                         <td className="px-6 py-4 font-mono text-[10px]">{request.lastResponse?.error?.code || (request.lastResponse ? '200' : '---')}</td>
                         <td className="px-6 py-4 text-right">
-                          <button 
-                            disabled={request.status === IndexingStatus.SUBMITTED || request.status === IndexingStatus.PROCESSING} 
-                            onClick={(e) => { e.stopPropagation(); processIndexing(request.id); }} 
-                            className="text-xs bg-indigo-600 text-white font-bold px-4 py-2 rounded-xl disabled:opacity-20 hover:bg-indigo-700 transition-all shadow-md"
-                          >
-                            Index Now
-                          </button>
+                          <div className="flex items-center justify-end space-x-2">
+                            <button 
+                              disabled={request.status === IndexingStatus.SUBMITTED || request.status === IndexingStatus.PROCESSING} 
+                              onClick={(e) => { e.stopPropagation(); processIndexing(request.id); }} 
+                              className="text-xs bg-indigo-600 text-white font-bold px-4 py-2 rounded-xl disabled:opacity-20 hover:bg-indigo-700 transition-all shadow-md"
+                            >
+                              Index Now
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 bg-slate-50/40">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3">
+                  <button disabled={selectedIds.length === 0 || !credentials} onClick={submitSelected} className="bg-emerald-600 text-white px-4 py-2 rounded-xl font-bold disabled:opacity-40">Submit Selected to Search Console</button>
+                  <button onClick={() => setSelectedIds([])} className="bg-slate-100 px-3 py-2 rounded-xl text-slate-700">Clear Selection</button>
+                </div>
+                <div />
+              </div>
             </div>
           </div>
         </div>
@@ -185,6 +238,16 @@ const App: React.FC = () => {
             </div>
           </div>
         )}
+
+        {showStatusPage && (
+          <div className="fixed inset-0 z-40 flex items-start pt-20">
+            <div className="absolute inset-0 bg-black/40" onClick={() => setShowStatusPage(false)} />
+            <div className="mx-auto w-full max-w-4xl p-6">
+              <SearchStatusPage onClose={() => setShowStatusPage(false)} />
+            </div>
+          </div>
+        )}
+
       </main>
     </div>
   );
