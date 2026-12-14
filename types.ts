@@ -25,11 +25,23 @@ export interface GSCResponse {
   };
 }
 
+export interface PerformanceRow {
+  keys: string[]; // Usually [query] or [page]
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+}
+
+export interface SearchPerformanceData {
+  rows: PerformanceRow[];
+}
+
 export interface GSCCredentials {
   client_email?: string;
   private_key?: string;
   project_id?: string;
-  access_token?: string; // Users can provide a temporary access token for browser-side calls
+  access_token?: string;
 }
 
 export interface IndexingRequest {
@@ -40,3 +52,29 @@ export interface IndexingRequest {
   type: NotificationType;
   lastResponse?: GSCResponse;
 }
+
+export interface SitemapUrlEntry {
+  loc: string;
+  lastmod?: string;
+  changefreq?: string;
+  priority?: string;
+  title?: string;
+  sourceSitemap?: string;
+}
+
+export interface SitemapIndexEntry {
+  loc: string;
+  lastmod?: string;
+}
+
+export interface SitemapFetchResult {
+  kind: 'urlset' | 'sitemapindex' | 'feed';
+  sourceUrl: string;
+  sitemaps: SitemapIndexEntry[];
+  urls: SitemapUrlEntry[];
+  totalFound: number;
+  truncated: boolean;
+  subSitemapsFetched: number;
+  subSitemapErrors: { url: string; error: string }[];
+}
+

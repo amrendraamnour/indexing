@@ -3,11 +3,10 @@ import React from 'react';
 
 interface HeaderProps {
   onOpenSettings: () => void;
-  onOpenStatus?: () => void;
   configStatus: 'none' | 'partial' | 'full';
 }
 
-const Header: React.FC<HeaderProps> = ({ onOpenSettings, configStatus, onOpenStatus }) => {
+const Header: React.FC<HeaderProps> = ({ onOpenSettings, configStatus }) => {
   const statusConfig = {
     none: { label: 'Missing Credentials', class: 'bg-red-50 text-red-700 border-red-200' },
     partial: { label: 'JSON Loaded (No Token)', class: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -31,13 +30,6 @@ const Header: React.FC<HeaderProps> = ({ onOpenSettings, configStatus, onOpenSta
           <span className={`text-[10px] font-bold px-2 py-1 rounded-full border uppercase tracking-wider transition-colors ${currentStatus.class}`}>
             {currentStatus.label}
           </span>
-          <button
-            onClick={onOpenStatus}
-            title="Search Status"
-            className="p-2 hover:bg-slate-100 rounded-lg text-slate-500 transition-colors"
-          >
-            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M9 17v-6a2 2 0 012-2h2a2 2 0 012 2v6"/><path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M12 3v4"/><path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M5 21h14"/></svg>
-          </button>
           <button 
             onClick={onOpenSettings}
             className="p-2 hover:bg-slate-100 rounded-lg text-slate-500 transition-colors"

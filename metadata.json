@@ -1,5 +1,6 @@
 {
   "name": "IndexMaster Pro",
   "description": "A high-performance SEO dashboard for managing Google Search Console indexing requests, featuring AI-powered SEO analysis and bulk URL submission tracking.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
