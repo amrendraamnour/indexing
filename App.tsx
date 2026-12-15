@@ -26,6 +26,9 @@ import { analyzeIndexingError } from './services/geminiService';
 import {
   auth,
   signInWithGoogle,
+  resolveRedirectSignIn,
+  formatAuthError,
+  type FormattedAuthError,
   signOutUser,
   subscribeIndexingRecords,
   createIndexingRecordInDb,
@@ -48,7 +51,7 @@ const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<FormattedAuthError | null>(null);
   const [dbError, setDbError] = useState<string | null>(null);
 
   const [requests, setRequests] = useState<IndexingRequest[]>([]);
@@ -81,13 +84,18 @@ const App: React.FC = () => {
     [requests, selectedRequestId]
   );
 
-  // Firebase Auth Readiness Gate
+  // Firebase Auth Readiness Gate + Redirect Result Resolution
   useEffect(() => {
+    resolveRedirectSignIn().catch((err) => {
+      setAuthError(formatAuthError(err));
+    });
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
-      setAuthError(null);
-      if (!firebaseUser) {
+      if (firebaseUser) {
+        setAuthError(null);
+      } else {
         setRequests([]);
         setSelectedRequestId(null);
       }
@@ -203,13 +211,13 @@ const App: React.FC = () => {
     return 'none';
   }, [credentials]);
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (preferRedirect = false) => {
     setIsSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithGoogle();
-    } catch (err: any) {
-      setAuthError(err?.message || 'Google sign-in failed. Please allow popups and try again.');
+      await signInWithGoogle({ preferRedirect });
+    } catch (err: unknown) {
+      setAuthError(formatAuthError(err));
     } finally {
       setIsSigningIn(false);
     }
@@ -668,7 +676,7 @@ const App: React.FC = () => {
         user={user}
         authReady={authReady}
         isSigningIn={isSigningIn}
-        onSignIn={handleSignIn}
+        onSignIn={() => handleSignIn(false)}
         onSignOut={handleSignOut}
       />
 
@@ -696,7 +704,7 @@ const App: React.FC = () => {
             <button
               type="button"
               disabled={isSigningIn}
-              onClick={handleSignIn}
+              onClick={() => handleSignIn(false)}
               className="px-4 py-2 bg-white text-indigo-950 hover:bg-indigo-50 text-xs font-bold rounded-xl transition-colors shrink-0 disabled:opacity-50"
             >
               {isSigningIn ? 'Signing in...' : 'Sign in with Google'}
@@ -705,15 +713,45 @@ const App: React.FC = () => {
         )}
 
         {(authError || dbError) && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-center justify-between">
-            <span>{authError || dbError}</span>
+          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1.5 flex-1 min-w-0">
+              <p className="font-semibold">{authError ? authError.message : dbError}</p>
+              {authError?.consoleUrl && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href={authError.consoleUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg transition-colors"
+                  >
+                    Open Firebase Authorized Domains
+                  </a>
+                  {authError.domain && (
+                    <code className="px-2 py-1 bg-white border border-red-200 rounded text-[11px] font-mono text-red-900">
+                      {authError.domain}
+                    </code>
+                  )}
+                </div>
+              )}
+              {authError?.canOfferRedirect && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSignIn(true)}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition-colors"
+                  >
+                    Sign in with Redirect
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
                 setAuthError(null);
                 setDbError(null);
               }}
-              className="font-bold underline ml-4"
+              className="font-bold underline shrink-0"
             >
               Dismiss
             </button>

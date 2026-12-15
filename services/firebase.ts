@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+} from 'firebase/auth';
 import {
   getFirestore,
   collection,
@@ -33,6 +40,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+export const firebaseProjectId = firebaseConfig.projectId;
 
 export enum OperationType {
   CREATE = 'create',
@@ -143,8 +151,89 @@ function toMillis(ts: unknown): number {
   return Date.now();
 }
 
-export const signInWithGoogle = async () => {
-  return await signInWithPopup(auth, googleProvider);
+export function isRunningInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export interface FormattedAuthError {
+  code: string;
+  message: string;
+  domain?: string;
+  consoleUrl?: string;
+  canOfferRedirect?: boolean;
+}
+
+export function formatAuthError(err: unknown): FormattedAuthError {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err && typeof (err as any).code === 'string'
+      ? (err as any).code
+      : 'auth/unknown';
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      code,
+      domain: host,
+      consoleUrl: `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`,
+      message: `This domain (${host}) is not authorized in Firebase Authentication yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains, then sign in again.`,
+    };
+  }
+
+  if (code === 'auth/popup-blocked') {
+    const inIframe = isRunningInIframe();
+    return {
+      code,
+      canOfferRedirect: !inIframe,
+      message: inIframe
+        ? 'Your browser blocked the Google sign-in popup. In Firefox, click the blocked-popup icon in the address bar and choose "Allow pop-ups" for this site, then click Sign in again.'
+        : 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site in Firefox or use Redirect Sign-in below.',
+    };
+  }
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      message: 'Sign-in popup was closed before completing. Click Sign in to try again.',
+    };
+  }
+
+  return {
+    code,
+    message: rawMessage || 'Google sign-in failed. Please try again.',
+  };
+}
+
+export const signInWithGoogle = async (options?: { preferRedirect?: boolean }) => {
+  const inIframe = isRunningInIframe();
+
+  if (options?.preferRedirect && !inIframe) {
+    await signInWithRedirect(auth, googleProvider);
+    return null;
+  }
+
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err: any) {
+    const code = err?.code;
+    // On standalone deployments (e.g. Vercel), automatically fall back to redirect when Firefox blocks popups
+    if (
+      !inIframe &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
+};
+
+export const resolveRedirectSignIn = async () => {
+  return await getRedirectResult(auth);
 };
 
 export const signOutUser = async () => {
