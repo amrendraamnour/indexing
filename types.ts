@@ -1,4 +1,3 @@
-
 export enum IndexingStatus {
   PENDING = 'PENDING',
   SUBMITTED = 'SUBMITTED',
@@ -11,6 +10,12 @@ export enum NotificationType {
   URL_DELETED = 'URL_DELETED'
 }
 
+export enum IndexCheckStatus {
+  UNKNOWN = 'UNKNOWN',
+  INDEXED = 'INDEXED',
+  NOT_INDEXED = 'NOT_INDEXED'
+}
+
 export interface GSCResponse {
   url?: string;
   latestUpdate?: {
@@ -18,6 +23,37 @@ export interface GSCResponse {
     type?: string;
     notifyTime?: string;
   };
+  urlNotificationMetadata?: {
+    url?: string;
+    latestUpdate?: {
+      url?: string;
+      type?: string;
+      notifyTime?: string;
+    };
+    latestRemove?: {
+      url?: string;
+      type?: string;
+      notifyTime?: string;
+    };
+  };
+  error?: {
+    code: number;
+    message: string;
+    status: string;
+  };
+}
+
+export interface UrlInspectionResult {
+  indexStatus: IndexCheckStatus;
+  verdict?: string;
+  coverageState?: string;
+  indexingState?: string;
+  robotsTxtState?: string;
+  lastCrawlTime?: string;
+  googleCanonical?: string;
+  inspectionLink?: string;
+  checkedAt: string;
+  siteUrl: string;
   error?: {
     code: number;
     message: string;
@@ -46,11 +82,23 @@ export interface GSCCredentials {
 
 export interface IndexingRequest {
   id: string;
+  ownerId?: string;
   url: string;
   status: IndexingStatus;
   timestamp: number;
+  updatedAt?: number;
   type: NotificationType;
   lastResponse?: GSCResponse;
+  apiCode?: number;
+  apiMessage?: string;
+  notifyTime?: string;
+  indexStatus: IndexCheckStatus;
+  inspection?: UrlInspectionResult;
+}
+
+export interface UserSettingsData {
+  siteUrl?: string;
+  lastSitemapUrl?: string;
 }
 
 export interface SitemapUrlEntry {
@@ -77,4 +125,3 @@ export interface SitemapFetchResult {
   subSitemapsFetched: number;
   subSitemapErrors: { url: string; error: string }[];
 }
-

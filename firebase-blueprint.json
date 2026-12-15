@@ -1,0 +1,160 @@
+{
+  "entities": {
+    "IndexingRecord": {
+      "title": "IndexingRecord",
+      "description": "A tracked URL submitted for Google Search Console indexing and/or inspected for Google Search index status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "The full http/https URL being indexed or inspected.",
+          "minLength": 8,
+          "maxLength": 2048,
+          "pattern": "^https?://.+"
+        },
+        "type": {
+          "type": "string",
+          "description": "Google Indexing API notification type.",
+          "enum": ["URL_UPDATED", "URL_DELETED"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Latest indexing submission status.",
+          "enum": ["PENDING", "SUBMITTED", "FAILED"]
+        },
+        "apiCode": {
+          "type": "number",
+          "description": "HTTP/API status code returned from the last Indexing API call."
+        },
+        "apiMessage": {
+          "type": "string",
+          "description": "Summary or error message returned by the Indexing API.",
+          "maxLength": 1000
+        },
+        "notifyTime": {
+          "type": "string",
+          "description": "Timestamp string returned by Google Indexing API latestUpdate.notifyTime.",
+          "maxLength": 100
+        },
+        "indexStatus": {
+          "type": "string",
+          "description": "Latest Google Search Console URL Inspection verdict summary.",
+          "enum": ["UNKNOWN", "INDEXED", "NOT_INDEXED"]
+        },
+        "indexVerdict": {
+          "type": "string",
+          "description": "Raw URL Inspection verdict (e.g. PASS, NEUTRAL, FAIL).",
+          "maxLength": 100
+        },
+        "coverageState": {
+          "type": "string",
+          "description": "Human-readable Google Search coverage state.",
+          "maxLength": 300
+        },
+        "indexingState": {
+          "type": "string",
+          "description": "Google indexing state (e.g. INDEXING_ALLOWED).",
+          "maxLength": 150
+        },
+        "robotsTxtState": {
+          "type": "string",
+          "description": "Robots.txt crawl permission state (e.g. ALLOWED).",
+          "maxLength": 150
+        },
+        "lastCrawlTime": {
+          "type": "string",
+          "description": "ISO timestamp of Google's last crawl of this URL.",
+          "maxLength": 100
+        },
+        "googleCanonical": {
+          "type": "string",
+          "description": "Google-selected canonical URL.",
+          "maxLength": 2048
+        },
+        "inspectionLink": {
+          "type": "string",
+          "description": "Direct link to the URL Inspection report in Search Console.",
+          "maxLength": 2048
+        },
+        "checkedAt": {
+          "type": "string",
+          "description": "ISO timestamp when indexed status was last checked.",
+          "maxLength": 100
+        },
+        "siteUrl": {
+          "type": "string",
+          "description": "Verified Search Console property URL used for inspection.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp when the record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp when the record was last updated."
+        }
+      },
+      "required": ["ownerId", "url", "type", "status", "indexStatus", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user non-secret workspace preferences for Search Console property and sitemap URL.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "siteUrl": {
+          "type": "string",
+          "description": "Verified Google Search Console property URL (e.g. https://example.com/ or sc-domain:example.com).",
+          "maxLength": 500
+        },
+        "lastSitemapUrl": {
+          "type": "string",
+          "description": "Last fetched XML sitemap URL.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp when settings were created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp when settings were last updated."
+        }
+      },
+      "required": ["ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/indexingRecords/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/IndexingRecord"
+      },
+      "description": "Stores every user's URL indexing submissions and Google Search indexed-status inspection results."
+    },
+    "/userSettings/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSettings"
+      },
+      "description": "Stores each signed-in user's preferred Search Console siteUrl and last sitemap URL."
+    }
+  }
+}

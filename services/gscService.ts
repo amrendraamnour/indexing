@@ -1,5 +1,11 @@
-
-import { GSCResponse, NotificationType, GSCCredentials, SearchPerformanceData } from "../types";
+import {
+  GSCResponse,
+  NotificationType,
+  GSCCredentials,
+  SearchPerformanceData,
+  UrlInspectionResult,
+  IndexCheckStatus,
+} from "../types";
 import * as jose from 'jose';
 
 /**
@@ -15,11 +21,11 @@ export const getAutoAccessToken = async (credentials: GSCCredentials): Promise<s
     const key = await jose.importPKCS8(pkcs8, 'RS256');
 
     const now = Math.floor(Date.now() / 1000);
-    const iat = now - 60; 
+    const iat = now - 60;
     const exp = iat + 3600;
 
     const jwt = await new jose.SignJWT({
-      // We add webmasters.readonly to fetch search performance and keywords
+      // Includes both Indexing API and Search Console (Analytics + URL Inspection) scopes
       scope: 'https://www.googleapis.com/auth/indexing https://www.googleapis.com/auth/webmasters.readonly'
     })
       .setProtectedHeader({ alg: 'RS256' })
@@ -43,11 +49,128 @@ export const getAutoAccessToken = async (credentials: GSCCredentials): Promise<s
       const errorMsg = data.error_description || data.error || "Token exchange failed";
       throw new Error(errorMsg);
     }
-    
+
     return data.access_token;
   } catch (error: any) {
     console.error("Token Exchange Error:", error);
     throw error;
+  }
+};
+
+/**
+ * Derives a valid Search Console property URL when the user hasn't explicitly configured one.
+ */
+export const inferSiteUrl = (targetUrl: string, preferredSiteUrl?: string): string => {
+  const trimmed = preferredSiteUrl?.trim();
+  if (trimmed) return trimmed;
+  try {
+    const parsed = new URL(targetUrl);
+    return `${parsed.origin}/`;
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Inspects a URL via Google Search Console URL Inspection API to determine if it is indexed or not.
+ */
+export const inspectUrlIndexStatus = async (
+  url: string,
+  siteUrl: string,
+  credentials: GSCCredentials | null
+): Promise<UrlInspectionResult> => {
+  const checkedAt = new Date().toISOString();
+  const resolvedSiteUrl = inferSiteUrl(url, siteUrl);
+
+  if (!credentials?.access_token) {
+    return {
+      indexStatus: IndexCheckStatus.UNKNOWN,
+      checkedAt,
+      siteUrl: resolvedSiteUrl,
+      error: {
+        code: 401,
+        message: 'No Access Token. Connect your Service Account in Settings first.',
+        status: 'UNAUTHENTICATED',
+      },
+    };
+  }
+
+  if (!resolvedSiteUrl) {
+    return {
+      indexStatus: IndexCheckStatus.UNKNOWN,
+      checkedAt,
+      siteUrl: '',
+      error: {
+        code: 400,
+        message: 'Please provide a valid URL and Search Console Site Property (e.g., https://example.com/ or sc-domain:example.com).',
+        status: 'INVALID_ARGUMENT',
+      },
+    };
+  }
+
+  try {
+    const endpoint = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect';
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${credentials.access_token}`,
+      },
+      body: JSON.stringify({
+        inspectionUrl: url.trim(),
+        siteUrl: resolvedSiteUrl,
+        languageCode: 'en-US',
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return {
+        indexStatus: IndexCheckStatus.UNKNOWN,
+        checkedAt,
+        siteUrl: resolvedSiteUrl,
+        error: {
+          code: data.error?.code || response.status,
+          message:
+            data.error?.message ||
+            'URL Inspection failed. Verify your Site Property (https://domain.com/ or sc-domain:domain.com) and Service Account permissions.',
+          status: data.error?.status || 'ERROR',
+        },
+      };
+    }
+
+    const indexResult = data.inspectionResult?.indexStatusResult || {};
+    const verdict: string = indexResult.verdict || 'VERDICT_UNSPECIFIED';
+    let indexStatus = IndexCheckStatus.UNKNOWN;
+    if (verdict === 'PASS') {
+      indexStatus = IndexCheckStatus.INDEXED;
+    } else if (verdict === 'NEUTRAL' || verdict === 'FAIL') {
+      indexStatus = IndexCheckStatus.NOT_INDEXED;
+    }
+
+    return {
+      indexStatus,
+      verdict,
+      coverageState: indexResult.coverageState,
+      indexingState: indexResult.indexingState,
+      robotsTxtState: indexResult.robotsTxtState,
+      lastCrawlTime: indexResult.lastCrawlTime,
+      googleCanonical: indexResult.googleCanonical,
+      inspectionLink: data.inspectionResult?.inspectionResultLink,
+      checkedAt,
+      siteUrl: resolvedSiteUrl,
+    };
+  } catch (error: any) {
+    return {
+      indexStatus: IndexCheckStatus.UNKNOWN,
+      checkedAt,
+      siteUrl: resolvedSiteUrl,
+      error: {
+        code: 500,
+        message: error?.message || 'Network error while inspecting URL.',
+        status: 'CLIENT_ERROR',
+      },
+    };
   }
 };
 
@@ -107,7 +230,7 @@ export const checkApiHealth = async (credentials: GSCCredentials | null): Promis
 };
 
 export const submitToGSC = async (
-  url: string, 
+  url: string,
   type: NotificationType = NotificationType.URL_UPDATED,
   credentials: GSCCredentials | null
 ): Promise<GSCResponse> => {
@@ -121,7 +244,7 @@ export const submitToGSC = async (
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${credentials.access_token}`, 
+        'Authorization': `Bearer ${credentials.access_token}`,
       },
       body: JSON.stringify({ url, type })
     });

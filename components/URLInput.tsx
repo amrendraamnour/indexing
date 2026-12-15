@@ -3,9 +3,11 @@ import { SitemapFetchResult, SitemapUrlEntry } from '../types';
 import { fetchSitemapUrls } from '../services/sitemapService';
 
 interface URLInputProps {
-  onAddUrls: (urls: string[]) => void;
+  onAddUrls: (urls: string[], instantIndex?: boolean) => void;
   isProcessing: boolean;
   existingUrls?: string[];
+  savedSitemapUrl?: string;
+  onSitemapUrlUsed?: (url: string) => void;
 }
 
 const LAST_SITEMAP_STORAGE_KEY = 'gsc_last_sitemap_url';
@@ -34,7 +36,13 @@ function isLikelyPostSitemap(loc: string): boolean {
   return /post|blog|article|news|story|stories/i.test(loc);
 }
 
-const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUrls = [] }) => {
+const URLInput: React.FC<URLInputProps> = ({
+  onAddUrls,
+  isProcessing,
+  existingUrls = [],
+  savedSitemapUrl,
+  onSitemapUrlUsed,
+}) => {
   const [mode, setMode] = useState<'sitemap' | 'manual'>('sitemap');
   const [inputValue, setInputValue] = useState('');
 
@@ -50,23 +58,29 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
   const existingUrlSet = useMemo(() => new Set(existingUrls), [existingUrls]);
 
   useEffect(() => {
+    if (savedSitemapUrl) {
+      setSitemapUrl(savedSitemapUrl);
+      return;
+    }
     try {
       const saved = localStorage.getItem(LAST_SITEMAP_STORAGE_KEY);
       if (saved) setSitemapUrl(saved);
     } catch {
       // Ignore storage access errors
     }
-  }, []);
+  }, [savedSitemapUrl]);
 
-  const handleManualSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const urls = inputValue
+  const parseManualUrls = (): string[] =>
+    inputValue
       .split('\n')
       .map((url) => url.trim())
       .filter((url) => url.length > 0 && /^https?:\/\//i.test(url));
 
+  const handleManualSubmit = (e: React.FormEvent, instantIndex = false) => {
+    e.preventDefault();
+    const urls = parseManualUrls();
     if (urls.length > 0) {
-      onAddUrls(urls);
+      onAddUrls(urls, instantIndex);
       setInputValue('');
     }
   };
@@ -88,12 +102,12 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
       } catch {
         // Ignore storage errors
       }
+      onSitemapUrlUsed?.(trimmed);
 
       const result = await fetchSitemapUrls(trimmed, { expandIndex, maxSubSitemaps: 5, maxUrls: 1000 });
       setSitemapResult(result);
 
       if (result.urls.length > 0) {
-        // Auto-select new URLs (up to 50 by default so users don't accidentally blow daily quota)
         const freshUrls = result.urls
           .map((u) => u.loc)
           .filter((loc) => !existingUrlSet.has(loc));
@@ -159,13 +173,13 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
     setSelectedUrls(new Set(typeof limit === 'number' ? candidates.slice(0, limit) : candidates));
   };
 
-  const handleAddSelected = () => {
+  const handleAddSelected = (instantIndex = false) => {
     const toAdd = filteredEntries
       .map((entry) => entry.loc)
       .filter((loc) => selectedUrls.has(loc) && !existingUrlSet.has(loc));
 
     if (toAdd.length > 0) {
-      onAddUrls(toAdd);
+      onAddUrls(toAdd, instantIndex);
       setSelectedUrls((prev) => {
         const next = new Set(prev);
         toAdd.forEach((loc) => next.delete(loc));
@@ -187,7 +201,7 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
   return (
     <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold text-slate-800">Add URLs for Indexing</h2>
+        <h2 className="text-lg font-semibold text-slate-800">Import URLs</h2>
       </div>
 
       <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg mb-4">
@@ -227,7 +241,7 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
       </div>
 
       {mode === 'manual' ? (
-        <form onSubmit={handleManualSubmit} className="space-y-4">
+        <form onSubmit={(e) => handleManualSubmit(e, false)} className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-slate-600 mb-1">
               Enter URLs (One per line)
@@ -240,29 +254,26 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
               disabled={isProcessing}
             />
           </div>
-          <button
-            type="submit"
-            disabled={isProcessing || !inputValue.trim()}
-            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2 shadow-sm"
-          >
-            {isProcessing ? (
-              <svg className="animate-spin h-5 w-5 text-white" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                />
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="submit"
+              disabled={isProcessing || !inputValue.trim()}
+              className="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-lg text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-1.5 shadow-sm"
+            >
+              <span>Add to Queue</span>
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing || !inputValue.trim()}
+              onClick={(e) => handleManualSubmit(e, true)}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-1.5 shadow-sm"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
-            ) : (
-              <>
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                </svg>
-                <span>Add to Queue</span>
-              </>
-            )}
-          </button>
+              <span>Instant Index</span>
+            </button>
+          </div>
         </form>
       ) : (
         <div className="space-y-4">
@@ -290,7 +301,7 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
             <button
               type="submit"
               disabled={isFetchingSitemap || isProcessing || !sitemapUrl.trim()}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2 shadow-sm"
+              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-2 shadow-sm"
             >
               {isFetchingSitemap ? (
                 <>
@@ -414,32 +425,16 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
 
                 <div className="flex items-center justify-between text-[11px]">
                   <div className="flex items-center space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => selectFiltered()}
-                      className="text-indigo-600 hover:underline font-medium"
-                    >
+                    <button type="button" onClick={() => selectFiltered()} className="text-indigo-600 hover:underline font-medium">
                       All
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => selectFiltered(10)}
-                      className="text-indigo-600 hover:underline font-medium"
-                    >
+                    <button type="button" onClick={() => selectFiltered(10)} className="text-indigo-600 hover:underline font-medium">
                       Top 10
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => selectFiltered(50)}
-                      className="text-indigo-600 hover:underline font-medium"
-                    >
+                    <button type="button" onClick={() => selectFiltered(50)} className="text-indigo-600 hover:underline font-medium">
                       Top 50
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUrls(new Set())}
-                      className="text-slate-500 hover:underline font-medium"
-                    >
+                    <button type="button" onClick={() => setSelectedUrls(new Set())} className="text-slate-500 hover:underline font-medium">
                       None
                     </button>
                   </div>
@@ -485,7 +480,7 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
                             )}
                             {alreadyQueued && (
                               <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 bg-slate-200 text-slate-600 rounded">
-                                In Queue
+                                Saved
                               </span>
                             )}
                           </div>
@@ -502,17 +497,25 @@ const URLInput: React.FC<URLInputProps> = ({ onAddUrls, isProcessing, existingUr
                 </div>
               )}
 
-              <div className="p-3 bg-slate-50 border-t border-slate-200">
+              <div className="p-3 bg-slate-50 border-t border-slate-200 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={isProcessing || selectedReadyCount === 0}
-                  onClick={handleAddSelected}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-lg text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-1.5 shadow-sm"
+                  onClick={() => handleAddSelected(false)}
+                  className="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 rounded-lg text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
                 >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                  Save ({selectedReadyCount})
+                </button>
+                <button
+                  type="button"
+                  disabled={isProcessing || selectedReadyCount === 0}
+                  onClick={() => handleAddSelected(true)}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-lg text-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-1 shadow-sm"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
                   </svg>
-                  <span>Add {selectedReadyCount} Selected {selectedReadyCount === 1 ? 'Post' : 'Posts'} to Queue</span>
+                  <span>Instant Index ({selectedReadyCount})</span>
                 </button>
               </div>
             </div>

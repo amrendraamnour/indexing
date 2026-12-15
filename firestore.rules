@@ -1,0 +1,163 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // --- Entity Validation Blueprints (synchronized with firebase-blueprint.json) ---
+    function isValidIndexingRecord(data) {
+      return data.keys().hasAll(['ownerId', 'url', 'type', 'status', 'indexStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'url', 'type', 'status',
+          'apiCode', 'apiMessage', 'notifyTime',
+          'indexStatus', 'indexVerdict', 'coverageState',
+          'indexingState', 'robotsTxtState', 'lastCrawlTime',
+          'googleCanonical', 'inspectionLink', 'checkedAt', 'siteUrl',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.url is string
+        && data.url.size() >= 8
+        && data.url.size() <= 2048
+        && data.url.matches('^https?://.+')
+        && data.type in ['URL_UPDATED', 'URL_DELETED']
+        && data.status in ['PENDING', 'SUBMITTED', 'FAILED']
+        && data.indexStatus in ['UNKNOWN', 'INDEXED', 'NOT_INDEXED']
+        && isOptionalNumber(data, 'apiCode', 0, 999)
+        && isOptionalString(data, 'apiMessage', 1000)
+        && isOptionalString(data, 'notifyTime', 100)
+        && isOptionalString(data, 'indexVerdict', 100)
+        && isOptionalString(data, 'coverageState', 300)
+        && isOptionalString(data, 'indexingState', 150)
+        && isOptionalString(data, 'robotsTxtState', 150)
+        && isOptionalString(data, 'lastCrawlTime', 100)
+        && isOptionalString(data, 'googleCanonical', 2048)
+        && isOptionalString(data, 'inspectionLink', 2048)
+        && isOptionalString(data, 'checkedAt', 100)
+        && isOptionalString(data, 'siteUrl', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'siteUrl', 'lastSitemapUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isOptionalString(data, 'siteUrl', 500)
+        && isOptionalString(data, 'lastSitemapUrl', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /indexingRecords/{recordId} ---
+    match /indexingRecords/{recordId} {
+      allow get: if isVerifiedUser()
+        && isValidId(recordId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(recordId)
+        && isValidIndexingRecord(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(recordId)
+        && isValidIndexingRecord(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().url == existing().url
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Record indexing API submission result
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'status', 'apiCode', 'apiMessage', 'notifyTime', 'updatedAt'
+          ]) ||
+          // Action 2: Record Search Console URL Inspection result
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'indexStatus', 'indexVerdict', 'coverageState', 'indexingState',
+            'robotsTxtState', 'lastCrawlTime', 'googleCanonical',
+            'inspectionLink', 'checkedAt', 'siteUrl', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(recordId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Collection: /userSettings/{userId} ---
+    match /userSettings/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserSettings(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'siteUrl', 'lastSitemapUrl', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}
