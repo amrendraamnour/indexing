@@ -1,11 +1,18 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   signOut,
+  type Auth,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -36,14 +43,44 @@ import {
   UserSettingsData,
 } from '../types';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+const envAuthDomain =
+  typeof (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ?.VITE_FIREBASE_AUTH_DOMAIN === 'string'
+    ? (
+        import.meta as unknown as { env: Record<string, string | undefined> }
+      ).env.VITE_FIREBASE_AUTH_DOMAIN?.trim()
+    : '';
+
+const resolvedFirebaseConfig = envAuthDomain
+  ? { ...firebaseConfig, authDomain: envAuthDomain }
+  : firebaseConfig;
+
+const app = initializeApp(resolvedFirebaseConfig);
+export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
+
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      popupRedirectResolver: browserPopupRedirectResolver,
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+export const auth = createResilientAuth();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-export const firebaseProjectId = firebaseConfig.projectId;
+export const firebaseProjectId = resolvedFirebaseConfig.projectId;
 
 const REDIRECT_PENDING_KEY = 'gsc_auth_redirect_pending';
+let redirectResultPromise: Promise<Awaited<ReturnType<typeof getRedirectResult>>> | null = null;
 
 export enum OperationType {
   CREATE = 'create',
@@ -165,8 +202,10 @@ export function isRunningInIframe(): boolean {
 export interface FormattedAuthError {
   code: string;
   message: string;
+  detail?: string;
   domain?: string;
   consoleUrl?: string;
+  inIframe?: boolean;
   canRetryPopup?: boolean;
   canOfferRedirect?: boolean;
 }
@@ -177,12 +216,22 @@ export function formatAuthError(err: unknown): FormattedAuthError {
       ? (err as any).code
       : 'auth/unknown';
   const rawMessage = err instanceof Error ? err.message : String(err);
+  const originalErrMsg =
+    typeof err === 'object' &&
+    err !== null &&
+    'customData' in err &&
+    typeof (err as any).customData?.originalError?.message === 'string'
+      ? (err as any).customData.originalError.message
+      : undefined;
+  const detail = originalErrMsg || (rawMessage && rawMessage !== code ? rawMessage : undefined);
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
   const inIframe = isRunningInIframe();
 
   if (code === 'auth/unauthorized-domain') {
     return {
       code,
+      detail,
+      inIframe,
       domain: host,
       consoleUrl: `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`,
       message: `This domain (${host}) is not authorized in Firebase Authentication yet. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains, then sign in again.`,
@@ -192,50 +241,65 @@ export function formatAuthError(err: unknown): FormattedAuthError {
   if (code === 'auth/popup-blocked') {
     return {
       code,
+      detail,
+      inIframe,
       canRetryPopup: true,
       canOfferRedirect: !inIframe,
       message: inIframe
-        ? 'Your browser blocked the Google sign-in popup. In Edge or Firefox, click the blocked pop-up icon in the address bar and choose "Always allow pop-ups" for this site, then click Retry Popup Sign-In.'
-        : 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site in Edge/Firefox and click Retry Popup Sign-In.',
+        ? 'Your browser blocked the Google sign-in popup inside the embedded preview. Open the app in a new tab or allow pop-ups for this preview domain, then click Retry Popup Sign-In.'
+        : 'Edge/Firefox still blocked the Google sign-in popup. Refresh the page after allowing pop-ups (check for ad/popup blocker extensions too) and click Retry Popup Sign-In, or try Redirect Sign-In.',
     };
   }
 
   if (code === 'auth/redirect-storage-blocked' || code === 'auth/missing-initial-state') {
     return {
       code,
+      detail,
+      inIframe,
       canRetryPopup: true,
       message:
-        'Microsoft Edge or your browser blocked third-party storage during redirect sign-in (Tracking Prevention / storage partitioning). Allow pop-ups for this site and click "Retry Popup Sign-In", or switch Edge Tracking Prevention to Basic for this site.',
+        'Microsoft Edge or your browser blocked third-party storage during redirect sign-in (Tracking Prevention / storage partitioning). Allow pop-ups and reload the page, or click the Lock/Tracking icon in Edge and switch Tracking Prevention to Basic (or disable third-party cookie blocking) for this site.',
     };
   }
 
   if (code === 'auth/web-storage-unsupported') {
     return {
       code,
+      detail,
+      inIframe,
+      canRetryPopup: true,
       message:
-        'Browser storage or cookies are disabled (common in Edge InPrivate or Strict Tracking Prevention). Enable site cookies/storage for this site and try again.',
+        'Edge blocked storage/cookies for Firebase Auth (common with Strict Tracking Prevention, blocked third-party cookies, or InPrivate mode). In Edge Site Settings or Privacy, allow third-party cookies / set Tracking Prevention to Basic for this site, reload, and retry.',
     };
   }
 
   if (code === 'auth/network-request-failed' || code === 'auth/internal-error') {
     return {
       code,
+      detail,
+      inIframe,
       canRetryPopup: true,
+      canOfferRedirect: !inIframe,
       message:
-        'Could not complete Google sign-in. In Microsoft Edge, ensure Tracking Prevention is not set to Strict (or disable ad/tracker blockers for firebaseapp.com & accounts.google.com) and allow pop-ups, then retry.',
+        'Edge Tracking Prevention or an ad/privacy blocker prevented Firebase Auth from reaching Google or firebaseapp.com. Switch Edge Tracking Prevention to Basic for this site (or pause ad-blockers for firebaseapp.com & accounts.google.com), reload, and retry.',
     };
   }
 
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return {
       code,
+      detail,
+      inIframe,
       canRetryPopup: true,
-      message: 'Sign-in popup was closed before completing. Click Retry Popup Sign-In to try again.',
+      message:
+        'The Google sign-in popup closed before finishing. If it closed immediately on its own, relax Edge Tracking Prevention / third-party cookie blocking for this site or open the app in a new tab and retry.',
     };
   }
 
   return {
     code,
+    detail,
+    inIframe,
     canRetryPopup: true,
     message: rawMessage || 'Google sign-in failed. Please try again.',
   };
@@ -258,23 +322,31 @@ export const signInWithGoogle = async (options?: { preferRedirect?: boolean }) =
 };
 
 export const resolveRedirectSignIn = async () => {
-  let wasRedirectPending = false;
-  try {
-    wasRedirectPending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
-    if (wasRedirectPending) {
-      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-    }
-  } catch {
-    // Ignore storage failures
+  if (redirectResultPromise) {
+    return redirectResultPromise;
   }
 
-  const result = await getRedirectResult(auth);
-  if (!result && wasRedirectPending && !auth.currentUser) {
-    const err = new Error('Redirect sign-in was blocked by browser third-party storage restrictions.');
-    (err as any).code = 'auth/redirect-storage-blocked';
-    throw err;
-  }
-  return result;
+  redirectResultPromise = (async () => {
+    let wasRedirectPending = false;
+    try {
+      wasRedirectPending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+      if (wasRedirectPending) {
+        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+
+    const result = await getRedirectResult(auth);
+    if (!result && wasRedirectPending && !auth.currentUser) {
+      const err = new Error('Redirect sign-in was blocked by browser third-party storage restrictions.');
+      (err as any).code = 'auth/redirect-storage-blocked';
+      throw err;
+    }
+    return result;
+  })();
+
+  return redirectResultPromise;
 };
 
 export const signOutUser = async () => {

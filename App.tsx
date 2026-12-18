@@ -715,7 +715,19 @@ const App: React.FC = () => {
         {(authError || dbError) && (
           <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5 flex-1 min-w-0">
+              {authError && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-block px-2 py-0.5 bg-red-100 border border-red-300 rounded font-mono text-[11px] font-bold text-red-900">
+                    {authError.code}
+                  </span>
+                </div>
+              )}
               <p className="font-semibold">{authError ? authError.message : dbError}</p>
+              {authError?.detail && authError.detail !== authError.message && (
+                <p className="text-[11px] text-red-600/90 font-mono break-all">
+                  {authError.detail}
+                </p>
+              )}
               {authError?.consoleUrl && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <a
@@ -733,7 +745,7 @@ const App: React.FC = () => {
                   )}
                 </div>
               )}
-              {(authError?.canRetryPopup || authError?.canOfferRedirect) && (
+              {(authError?.canRetryPopup || authError?.canOfferRedirect || authError?.inIframe) && (
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {authError.canRetryPopup && (
                     <button
@@ -754,6 +766,16 @@ const App: React.FC = () => {
                     >
                       Try Redirect Sign-In
                     </button>
+                  )}
+                  {authError.inIframe && typeof window !== 'undefined' && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 bg-white border border-red-300 hover:bg-red-100 text-red-900 font-bold rounded-lg transition-colors"
+                    >
+                      Open App in New Tab
+                    </a>
                   )}
                 </div>
               )}
