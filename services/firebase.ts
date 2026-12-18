@@ -40,7 +40,10 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const firebaseProjectId = firebaseConfig.projectId;
+
+const REDIRECT_PENDING_KEY = 'gsc_auth_redirect_pending';
 
 export enum OperationType {
   CREATE = 'create',
@@ -164,6 +167,7 @@ export interface FormattedAuthError {
   message: string;
   domain?: string;
   consoleUrl?: string;
+  canRetryPopup?: boolean;
   canOfferRedirect?: boolean;
 }
 
@@ -174,6 +178,7 @@ export function formatAuthError(err: unknown): FormattedAuthError {
       : 'auth/unknown';
   const rawMessage = err instanceof Error ? err.message : String(err);
   const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  const inIframe = isRunningInIframe();
 
   if (code === 'auth/unauthorized-domain') {
     return {
@@ -185,25 +190,53 @@ export function formatAuthError(err: unknown): FormattedAuthError {
   }
 
   if (code === 'auth/popup-blocked') {
-    const inIframe = isRunningInIframe();
     return {
       code,
+      canRetryPopup: true,
       canOfferRedirect: !inIframe,
       message: inIframe
-        ? 'Your browser blocked the Google sign-in popup. In Firefox, click the blocked-popup icon in the address bar and choose "Allow pop-ups" for this site, then click Sign in again.'
-        : 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site in Firefox or use Redirect Sign-in below.',
+        ? 'Your browser blocked the Google sign-in popup. In Edge or Firefox, click the blocked pop-up icon in the address bar and choose "Always allow pop-ups" for this site, then click Retry Popup Sign-In.'
+        : 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site in Edge/Firefox and click Retry Popup Sign-In.',
+    };
+  }
+
+  if (code === 'auth/redirect-storage-blocked' || code === 'auth/missing-initial-state') {
+    return {
+      code,
+      canRetryPopup: true,
+      message:
+        'Microsoft Edge or your browser blocked third-party storage during redirect sign-in (Tracking Prevention / storage partitioning). Allow pop-ups for this site and click "Retry Popup Sign-In", or switch Edge Tracking Prevention to Basic for this site.',
+    };
+  }
+
+  if (code === 'auth/web-storage-unsupported') {
+    return {
+      code,
+      message:
+        'Browser storage or cookies are disabled (common in Edge InPrivate or Strict Tracking Prevention). Enable site cookies/storage for this site and try again.',
+    };
+  }
+
+  if (code === 'auth/network-request-failed' || code === 'auth/internal-error') {
+    return {
+      code,
+      canRetryPopup: true,
+      message:
+        'Could not complete Google sign-in. In Microsoft Edge, ensure Tracking Prevention is not set to Strict (or disable ad/tracker blockers for firebaseapp.com & accounts.google.com) and allow pop-ups, then retry.',
     };
   }
 
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return {
       code,
-      message: 'Sign-in popup was closed before completing. Click Sign in to try again.',
+      canRetryPopup: true,
+      message: 'Sign-in popup was closed before completing. Click Retry Popup Sign-In to try again.',
     };
   }
 
   return {
     code,
+    canRetryPopup: true,
     message: rawMessage || 'Google sign-in failed. Please try again.',
   };
 }
@@ -212,28 +245,36 @@ export const signInWithGoogle = async (options?: { preferRedirect?: boolean }) =
   const inIframe = isRunningInIframe();
 
   if (options?.preferRedirect && !inIframe) {
+    try {
+      sessionStorage.setItem(REDIRECT_PENDING_KEY, '1');
+    } catch {
+      // Ignore storage failures
+    }
     await signInWithRedirect(auth, googleProvider);
     return null;
   }
 
-  try {
-    return await signInWithPopup(auth, googleProvider);
-  } catch (err: any) {
-    const code = err?.code;
-    // On standalone deployments (e.g. Vercel), automatically fall back to redirect when Firefox blocks popups
-    if (
-      !inIframe &&
-      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
-    ) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
-    }
-    throw err;
-  }
+  return await signInWithPopup(auth, googleProvider);
 };
 
 export const resolveRedirectSignIn = async () => {
-  return await getRedirectResult(auth);
+  let wasRedirectPending = false;
+  try {
+    wasRedirectPending = sessionStorage.getItem(REDIRECT_PENDING_KEY) === '1';
+    if (wasRedirectPending) {
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+
+  const result = await getRedirectResult(auth);
+  if (!result && wasRedirectPending && !auth.currentUser) {
+    const err = new Error('Redirect sign-in was blocked by browser third-party storage restrictions.');
+    (err as any).code = 'auth/redirect-storage-blocked';
+    throw err;
+  }
+  return result;
 };
 
 export const signOutUser = async () => {

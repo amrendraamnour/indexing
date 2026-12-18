@@ -733,15 +733,28 @@ const App: React.FC = () => {
                   )}
                 </div>
               )}
-              {authError?.canOfferRedirect && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSignIn(true)}
-                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition-colors"
-                  >
-                    Sign in with Redirect
-                  </button>
+              {(authError?.canRetryPopup || authError?.canOfferRedirect) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {authError.canRetryPopup && (
+                    <button
+                      type="button"
+                      disabled={isSigningIn}
+                      onClick={() => handleSignIn(false)}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      Retry Popup Sign-In
+                    </button>
+                  )}
+                  {authError.canOfferRedirect && (
+                    <button
+                      type="button"
+                      disabled={isSigningIn}
+                      onClick={() => handleSignIn(true)}
+                      className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg transition-colors disabled:opacity-50"
+                    >
+                      Try Redirect Sign-In
+                    </button>
+                  )}
                 </div>
               )}
             </div>
